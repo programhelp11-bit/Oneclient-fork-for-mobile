@@ -1,0 +1,8 @@
+{
+  "_comment": "Fill in ONLY with the official values. Do not guess.",
+  "modrinth_project": "<SLUG_OR_ID>",
+  "game_version": "<MC_VERSION>",
+  "loader": "fabric",
+  "github_repos": ["<OWNER>/<REPO>"],
+  "mobile_blocklist": []
+}

@@ -1,0 +1,6 @@
+build/
+.gradle/
+*.mrpack
+*.jar
+__pycache__/
+local.properties
