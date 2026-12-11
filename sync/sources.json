@@ -1,8 +1,14 @@
 {
-  "_comment": "Fill in ONLY with the official values. Do not guess.",
-  "modrinth_project": "<SLUG_OR_ID>",
-  "game_version": "<MC_VERSION>",
+  "mode": "bundles",
+  "meta_url_base": "https://data-v2.polyfrost.org",
+  "channel": "stable",
+  "game_version": "26.1.2",
   "loader": "fabric",
-  "github_repos": ["<OWNER>/<REPO>"],
+  "include_optional": false,
+  "modrinth_fallback": {
+    "project": "oneclient-modpack",
+    "loader": "fabric"
+  },
+  "github_repos": ["Polyfrost/OneLauncher"],
   "mobile_blocklist": []
 }

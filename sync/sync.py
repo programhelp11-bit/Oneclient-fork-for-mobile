@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Modrinth modpack + GitHub release sync helper (stdlib only).
+"""OneClient bundle sync helper (stdlib only).
 
-Reads sync/sources.json, downloads the latest .mrpack from Modrinth,
-verifies sha512 hashes, extracts mods/overrides into build/profile and
-writes sync/lock/manifest.lock.json.
+Primary source: the same catalog the official OneLauncher uses
+  {meta_url_base}/oneclient/bundles/{channel}/metadata.json
+  -> {"versions": {mc: {loader: [{"path", "sha1"}]}}}
+Each entry is a zip ("polymrpack") holding modrinth.index.json plus overrides.
+
+Fallback: latest .mrpack of a Modrinth project (mode "modrinth").
+Output: build/profile/ and sync/lock/manifest.lock.json
 """
 import hashlib
 import json
@@ -13,39 +17,36 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-UA = {"User-Agent": "oneclient-mobile-sync/0.1"}
+UA = {"User-Agent": "oneclient-mobile-sync/0.2"}
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "build" / "profile"
+BUILD = ROOT / "build"
+
+
+def fetch(url):
+    req = urllib.request.Request(url, headers=UA)
+    with urllib.request.urlopen(req, timeout=120) as r:
+        return r.read()
 
 
 def get_json(url):
-    req = urllib.request.Request(url, headers=UA)
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return json.load(r)
+    return json.loads(fetch(url))
 
 
-def download(url, dest, sha512=None):
+def check_hashes(data, hashes, name):
+    for algo in ("sha512", "sha1"):
+        want = (hashes or {}).get(algo)
+        if want:
+            if hashlib.new(algo, data).hexdigest() != want:
+                raise RuntimeError(f"{algo} mismatch: {name}")
+            return
+
+
+def download(url, dest, hashes=None):
+    data = fetch(url)
+    check_hashes(data, hashes, dest.name)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    req = urllib.request.Request(url, headers=UA)
-    with urllib.request.urlopen(req, timeout=120) as r:
-        data = r.read()
-    if sha512 and hashlib.sha512(data).hexdigest() != sha512:
-        raise RuntimeError(f"Hash mismatch: {dest.name}")
     dest.write_bytes(data)
-
-
-def latest_mrpack(cfg):
-    q = urllib.parse.urlencode({
-        "game_versions": json.dumps([cfg["game_version"]]),
-        "loaders": json.dumps([cfg["loader"]]),
-    })
-    url = f"https://api.modrinth.com/v2/project/{cfg['modrinth_project']}/version?{q}"
-    versions = get_json(url)
-    if not versions:
-        sys.exit("No matching Modrinth version found")
-    v = versions[0]
-    f = next((f for f in v["files"] if f.get("primary")), v["files"][0])
-    return v["version_number"], f
 
 
 def is_blocked(path, blocklist):
@@ -53,21 +54,27 @@ def is_blocked(path, blocklist):
     return any(b.lower() in name for b in blocklist)
 
 
-def sync_modpack(cfg):
-    ver, f = latest_mrpack(cfg)
-    pack = ROOT / "build" / "pack.mrpack"
-    download(f["url"], pack, f["hashes"].get("sha512"))
+def install_archive(pack, cfg, lock):
+    """Install files from a modrinth.index.json style archive."""
     blocklist = cfg.get("mobile_blocklist", [])
-    lock = {"pack_version": ver, "files": [], "skipped": []}
     with zipfile.ZipFile(pack) as z:
         index = json.loads(z.read("modrinth.index.json"))
-        for e in index["files"]:
+        lock["pack_name"] = index.get("name")
+        lock["pack_version_id"] = index.get("versionId")
+        lock["dependencies"] = index.get("dependencies", {})
+        for e in index.get("files", []):
             if e.get("env", {}).get("client") == "unsupported":
-                continue  # server-only
-            if is_blocked(e["path"], blocklist):
-                lock["skipped"].append(e["path"])
                 continue
-            download(e["downloads"][0], OUT / e["path"], e["hashes"]["sha512"])
+            if "enabled" in e and not e["enabled"] and not cfg.get("include_optional"):
+                lock["optional_skipped"].append(e["path"])
+                continue
+            if is_blocked(e["path"], blocklist):
+                lock["blocked"].append(e["path"])
+                continue
+            if not e.get("downloads"):
+                lock["no_download_url"].append(e["path"])
+                continue
+            download(e["downloads"][0], OUT / e["path"], e.get("hashes"))
             lock["files"].append(e["path"])
         for name in z.namelist():
             for prefix in ("overrides/", "client-overrides/"):
@@ -75,27 +82,54 @@ def sync_modpack(cfg):
                     dest = OUT / name[len(prefix):]
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     dest.write_bytes(z.read(name))
-    return lock
+
+
+def sync_bundles(cfg, lock):
+    base = cfg["meta_url_base"].rstrip("/")
+    meta = get_json(f"{base}/oneclient/bundles/{cfg['channel']}/metadata.json")
+    entries = meta["versions"].get(cfg["game_version"], {}).get(cfg["loader"], [])
+    if not entries:
+        avail = {v: sorted(l) for v, l in meta["versions"].items()}
+        sys.exit(f"No bundles for {cfg['game_version']}/{cfg['loader']}. Available: {avail}")
+    lock["bundles"] = []
+    for entry in entries:
+        pack = BUILD / "bundles" / pathlib.PurePosixPath(entry["path"]).name
+        download(base + entry["path"], pack, {"sha1": entry["sha1"]})
+        install_archive(pack, cfg, lock)
+        lock["bundles"].append(entry["path"])
+
+
+def sync_modrinth(cfg, lock):
+    fb = cfg["modrinth_fallback"]
+    q = urllib.parse.urlencode({
+        "game_versions": json.dumps([cfg["game_version"]]),
+        "loaders": json.dumps([fb["loader"]]),
+    })
+    versions = get_json(f"https://api.modrinth.com/v2/project/{fb['project']}/version?{q}")
+    if not versions:
+        sys.exit("No matching Modrinth version found")
+    f = next((f for f in versions[0]["files"] if f.get("primary")), versions[0]["files"][0])
+    pack = BUILD / "pack.mrpack"
+    download(f["url"], pack, f["hashes"])
+    install_archive(pack, cfg, lock)
+    lock["modrinth_version"] = versions[0]["version_number"]
 
 
 def sync_github(repo):
     rel = get_json(f"https://api.github.com/repos/{repo}/releases/latest")
-    for a in rel.get("assets", []):
-        if a["name"].endswith(".jar"):
-            download(a["browser_download_url"], OUT / "mods" / a["name"])
-    return rel["tag_name"]
+    return {"tag": rel["tag_name"], "assets": [a["name"] for a in rel.get("assets", [])]}
 
 
 def main():
     cfg = json.loads((ROOT / "sync" / "sources.json").read_text())
-    if "<" in json.dumps(cfg):
-        sys.exit("Fill in sync/sources.json first (placeholders still present).")
-    lock = sync_modpack(cfg)
-    lock["github"] = {r: sync_github(r) for r in cfg["github_repos"]}
+    lock = {"mode": cfg["mode"], "game_version": cfg["game_version"], "files": [],
+            "optional_skipped": [], "blocked": [], "no_download_url": []}
+    (sync_bundles if cfg["mode"] == "bundles" else sync_modrinth)(cfg, lock)
+    lock["github"] = {r: sync_github(r) for r in cfg.get("github_repos", [])}
     lock_dir = ROOT / "sync" / "lock"
     lock_dir.mkdir(parents=True, exist_ok=True)
     (lock_dir / "manifest.lock.json").write_text(json.dumps(lock, indent=2))
-    print("Sync done:", lock["pack_version"], f"({len(lock['files'])} mods)")
+    print(f"Sync done: {len(lock['files'])} files, {len(lock['optional_skipped'])} optional skipped")
 
 
 if __name__ == "__main__":
