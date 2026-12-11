@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OneClient "PolyGlass Dark" palette (from Polyfrost/OneLauncher assets/themes/dark.json) -->
+<resources>
+    <color name="control_button_color">#4CC4C4C4</color>
+    <color name="control_button_pressed_color">#4D000000</color>
+
+    <color name="minebutton_color">#2B4BFF</color>
+    <color name="background_app">#11171C</color>
+    <color name="divider">@color/background_overlay</color>
+    <color name="background_overlay">#232C34</color>
+    <color name="background_status_bar">#151C22</color>
+    <color name="background_bottom_bar">#151C22</color>
+
+    <color name="primary_text">#D5DBFF</color>
+    <color name="secondary_text">#757883</color>
+</resources>

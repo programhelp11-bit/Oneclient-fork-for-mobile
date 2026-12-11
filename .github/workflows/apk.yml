@@ -33,35 +33,28 @@ jobs:
         working-directory: pojav/app_pojavlauncher/libs
         run: wget -q https://github.com/PojavLauncherTeam/LTW/releases/latest/download/ltw-release.aar
 
-      - name: Get JRE 8
-        uses: dawidd6/action-download-artifact@v9
-        with:
-          workflow: build.yml
-          path: pojav/app_pojavlauncher/src/main/assets/components/jre
-          workflow_conclusion: success
-          repo: PojavLauncherTeam/android-openjdk-build-multiarch
-          branch: buildjre8
-          name: jre8-pojav
+      - name: Get Java runtimes from official PojavLauncher release APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          REPO=PojavLauncherTeam/PojavLauncher
+          mkdir -p rel
+          for tag in $(gh release list -R $REPO --limit 15 --json tagName -q '.[].tagName'); do
+            echo "Trying release $tag"
+            if gh release download "$tag" -R $REPO --pattern '*.apk' --dir rel 2>/dev/null; then break; fi
+          done
+          ls -la rel
+          APK=$(ls -S rel/*.apk | head -1)
+          echo "Using $APK"
+          unzip -q "$APK" 'assets/components/jre*' -d rtmp
+          ls rtmp/assets/components
+          cp -r rtmp/assets/components/jre* pojav/app_pojavlauncher/src/main/assets/components/
 
-      - name: Get JRE 17
-        uses: dawidd6/action-download-artifact@v9
-        with:
-          workflow: build.yml
-          path: pojav/app_pojavlauncher/src/main/assets/components/jre-new
-          workflow_conclusion: success
-          repo: PojavLauncherTeam/android-openjdk-build-multiarch
-          branch: buildjre17-21
-          name: jre17-pojav
-
-      - name: Get JRE 21
-        uses: dawidd6/action-download-artifact@v9
-        with:
-          workflow: build.yml
-          path: pojav/app_pojavlauncher/src/main/assets/components/jre-21
-          workflow_conclusion: success
-          repo: PojavLauncherTeam/android-openjdk-build-multiarch
-          branch: buildjre17-21
-          name: jre21-pojav
+      - name: Rebrand app name
+        run: |
+          grep -rl 'name="app_name"\|name="app_short_name"' pojav/app_pojavlauncher/src/main/res | while read f; do
+            sed -i -E 's|(name="app_name">)[^<]*|\1OneClient Mobile|; s|(name="app_short_name">)[^<]*|\1OneClient|' "$f"
+          done
 
       - name: Apply overlay
         run: cp -r android-launcher/overlay/. pojav/ && rm -f pojav/.gitkeep

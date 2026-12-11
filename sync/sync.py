@@ -11,6 +11,7 @@ Output: build/profile/ and sync/lock/manifest.lock.json
 """
 import hashlib
 import json
+import os
 import pathlib
 import sys
 import urllib.parse
@@ -24,7 +25,11 @@ BUILD = ROOT / "build"
 
 
 def fetch(url):
-    req = urllib.request.Request(url, headers=UA)
+    headers = dict(UA)
+    token = os.environ.get("GITHUB_TOKEN")
+    if token and "api.github.com" in url:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=120) as r:
         return r.read()
 
@@ -125,7 +130,12 @@ def main():
     lock = {"mode": cfg["mode"], "game_version": cfg["game_version"], "files": [],
             "optional_skipped": [], "blocked": [], "no_download_url": []}
     (sync_bundles if cfg["mode"] == "bundles" else sync_modrinth)(cfg, lock)
-    lock["github"] = {r: sync_github(r) for r in cfg.get("github_repos", [])}
+    lock["github"] = {}
+    for r in cfg.get("github_repos", []):
+        try:
+            lock["github"][r] = sync_github(r)
+        except Exception as exc:  # informational only, must not fail the build
+            lock["github"][r] = {"error": str(exc)}
     lock_dir = ROOT / "sync" / "lock"
     lock_dir.mkdir(parents=True, exist_ok=True)
     (lock_dir / "manifest.lock.json").write_text(json.dumps(lock, indent=2))
