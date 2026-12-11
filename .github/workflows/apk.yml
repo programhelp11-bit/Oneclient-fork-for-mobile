@@ -1,0 +1,95 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/apk.yml", "android-launcher/**"]
+  workflow_dispatch:
+
+env:
+  # Pinned upstream PojavLauncher commit (upstream is archived/discontinued)
+  POJAV_REF: b12ad048157b3aa255d078c235dd4571e1900309
+
+jobs:
+  apk:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Checkout PojavLauncher
+        uses: actions/checkout@v4
+        with:
+          repository: PojavLauncherTeam/PojavLauncher
+          ref: ${{ env.POJAV_REF }}
+          path: pojav
+          submodules: recursive
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Get LTW
+        working-directory: pojav/app_pojavlauncher/libs
+        run: wget -q https://github.com/PojavLauncherTeam/LTW/releases/latest/download/ltw-release.aar
+
+      - name: Get JRE 8
+        uses: dawidd6/action-download-artifact@v9
+        with:
+          workflow: build.yml
+          path: pojav/app_pojavlauncher/src/main/assets/components/jre
+          workflow_conclusion: success
+          repo: PojavLauncherTeam/android-openjdk-build-multiarch
+          branch: buildjre8
+          name: jre8-pojav
+
+      - name: Get JRE 17
+        uses: dawidd6/action-download-artifact@v9
+        with:
+          workflow: build.yml
+          path: pojav/app_pojavlauncher/src/main/assets/components/jre-new
+          workflow_conclusion: success
+          repo: PojavLauncherTeam/android-openjdk-build-multiarch
+          branch: buildjre17-21
+          name: jre17-pojav
+
+      - name: Get JRE 21
+        uses: dawidd6/action-download-artifact@v9
+        with:
+          workflow: build.yml
+          path: pojav/app_pojavlauncher/src/main/assets/components/jre-21
+          workflow_conclusion: success
+          repo: PojavLauncherTeam/android-openjdk-build-multiarch
+          branch: buildjre17-21
+          name: jre21-pojav
+
+      - name: Apply overlay
+        run: cp -r android-launcher/overlay/. pojav/ && rm -f pojav/.gitkeep
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11"
+
+      - name: Build JRE helper jars
+        working-directory: pojav
+        run: |
+          ./scripts/languagelist_updater.sh
+          mkdir out
+          gradle :jre_lwjgl3glfw:build --no-daemon
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Build debug APK
+        working-directory: pojav
+        run: |
+          gradle :app_pojavlauncher:assembleDebug
+          mv app_pojavlauncher/build/outputs/apk/debug/app_pojavlauncher-debug.apk out/OneClientMobile-debug.apk
+          md5sum out/OneClientMobile-debug.apk > out/OneClientMobile-debug.md5
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OneClientMobile-apk
+          path: pojav/out/OneClientMobile-debug.*
